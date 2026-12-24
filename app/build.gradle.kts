@@ -22,6 +22,10 @@ android {
 
     buildTypes {
         release {
+            // Supaya build release (jauh lebih lancar dari debug) bisa langsung
+            // di-install dari Android Studio untuk praktikum. Ganti dengan
+            // keystore sendiri sebelum upload ke Play Store.
+            signingConfig = signingConfigs.getByName("debug")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
