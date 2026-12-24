@@ -2,14 +2,18 @@ package com.example.myfirebase.repositori
 
 import com.example.myfirebase.modeldata.Siswa
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 
 interface RepositorySiswa {
     suspend fun getDataSiswa(): List<Siswa>
+    fun streamDataSiswa(): Flow<List<Siswa>>
     suspend fun postDataSiswa(siswa: Siswa)
     suspend fun getSatuSiswa(id: Long): Siswa?
-    suspend fun editDataSiswa(siswa: Siswa)
-    suspend fun hapusDataSiswa(id: Long)
+    suspend fun editSatuSiswa(id: Long, siswa: Siswa)
+    suspend fun hapusSatuSiswa(id: Long)
 }
 class FirebaseRepositorySiswa : RepositorySiswa {
     private val db = FirebaseFirestore.getInstance()
@@ -30,6 +34,27 @@ class FirebaseRepositorySiswa : RepositorySiswa {
         }
     }
 
+    /* Realtime: langsung tampil dari cache lokal, lalu otomatis update
+       setiap ada data ditambah/diubah/dihapus (tanpa reload manual) */
+    override fun streamDataSiswa(): Flow<List<Siswa>> = callbackFlow {
+        val listener = collection.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                close(error)
+                return@addSnapshotListener
+            }
+            val data = snapshot?.documents?.map { doc ->
+                Siswa(
+                    id = doc.getLong("id")?.toLong() ?: 0,
+                    nama = doc.getString("nama") ?: "",
+                    alamat = doc.getString("alamat") ?: "",
+                    telpon = doc.getString("telpon") ?: ""
+                )
+            } ?: emptyList()
+            trySend(data)
+        }
+        awaitClose { listener.remove() }
+    }
+
     override suspend fun postDataSiswa(siswa: Siswa) {
         val docRef = if (siswa.id == 0L) collection.document() else collection.document(siswa.id.toString())
         val data = hashMapOf(
@@ -41,31 +66,39 @@ class FirebaseRepositorySiswa : RepositorySiswa {
         docRef.set(data).await()
     }
 
-    /* Untuk Halaman Detail & Edit: field "id" tidak sama dengan ID dokumen, jadi dicari lewat query */
     override suspend fun getSatuSiswa(id: Long): Siswa? {
-        val doc = collection.whereEqualTo("id", id).limit(1).get().await()
-            .documents.firstOrNull() ?: return null
-        return Siswa(
-            id = doc.getLong("id")?.toLong() ?: 0,
-            nama = doc.getString("nama") ?: "",
-            alamat = doc.getString("alamat") ?: "",
-            telpon = doc.getString("telpon") ?: ""
-        )
+        return try {
+            val query = collection.whereEqualTo("id", id).get().await()
+            query.documents.firstOrNull()?.let { doc ->
+                Siswa(
+                    id = doc.getLong("id")?.toLong() ?: 0,
+                    nama = doc.getString("nama") ?: "",
+                    alamat = doc.getString("alamat") ?: "",
+                    telpon = doc.getString("telpon") ?: ""
+                )
+            }
+        } catch (e: Exception) {
+            println("Gagal baca data siswa : ${e.message}")
+            null
+        }
     }
 
-    override suspend fun editDataSiswa(siswa: Siswa) {
-        val data = hashMapOf(
-            "id" to siswa.id,
-            "nama" to siswa.nama,
-            "alamat" to siswa.alamat,
-            "telpon" to siswa.telpon
-        )
-        collection.whereEqualTo("id", siswa.id).get().await()
-            .documents.forEach { it.reference.set(data).await() }
+    override suspend fun editSatuSiswa(id: Long, siswa: Siswa) {
+        val docQuery = collection.whereEqualTo("id", id).get().await()
+        val docId = docQuery.documents.firstOrNull()?.id ?: return
+        collection.document(docId).set(
+            mapOf(
+                "id" to siswa.id,
+                "nama" to siswa.nama,
+                "alamat" to siswa.alamat,
+                "telpon" to siswa.telpon
+            )
+        ).await()
     }
 
-    override suspend fun hapusDataSiswa(id: Long) {
-        collection.whereEqualTo("id", id).get().await()
-            .documents.forEach { it.reference.delete().await() }
+    override suspend fun hapusSatuSiswa(id: Long) {
+        val docQuery = collection.whereEqualTo("id", id).get().await()
+        val docId = docQuery.documents.firstOrNull()?.id ?: return
+        collection.document(docId).delete().await()
     }
 }
